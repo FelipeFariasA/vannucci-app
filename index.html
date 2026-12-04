@@ -3320,7 +3320,6 @@ function wireInventario() {
     ev.preventDefault();
     const a = leerAleacion(), destino = $('al-metal').value;
     if (!(a.fino > 0)) return msg('m-al', 'Ingresa el oro fino.', 'bad');
-    if (!pctAleacionOk(a, recetaDe(destino))) return msg('m-al', `El oro fino es el ${fDec.format(a.pct)}% del total; no cuadra con 18k (75%) ni con la receta del tono. Ajusta la liga.`, 'bad');
     const entradas = [['oro_fino', a.fino], ...LIGAS.map(([k]) => [k, a[k]])].filter(([, g]) => g > 0);
     // El costo del metal que sale lo calcula la base de datos con el costo promedio del fino y la liga.
     ejecutar('m-al', () => crearOperacion({ tipo: 'aleacion', nota: `${fDec.format(a.pct)}% de oro fino` },
