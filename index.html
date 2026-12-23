@@ -3079,7 +3079,10 @@ function editarMetalStock(m, b) {
     metal: h('select', { id: 'me-metal' }, ...metales.map((x) => new Option(x.nombre, x.id))),
     g: h('input', { id: 'me-g', type: 'number', step: '0.01', min: '0', inputmode: 'decimal' }),
     nota: h('input', { id: 'me-nota', autocomplete: 'off', placeholder: 'Ej.: pesaje de bodega, se registró con otro metal' }),
+    costo: h('input', { id: 'me-costo', type: 'number', step: '1', min: '0', inputmode: 'numeric', placeholder: 'Sin costo' }),
   };
+  const admin = verCostos(), costoActual = admin ? costoGramo(m.id) : null;
+  f.costo.value = costoActual != null ? Math.round(costoActual) : '';
   f.metal.value = m.id; f.g.value = Math.round(b * 100) / 100;
   const guardar = h('button', { type: 'button', class: 'btn primary' }, 'Guardar cambios');
   const cancelar = h('button', { type: 'button', class: 'btn', autofocus: true }, 'Cancelar');
@@ -3088,8 +3091,10 @@ function editarMetalStock(m, b) {
       h('h2', { id: 'dlg-me' }, 'Editar metal en bodega'),
       h('p', { class: 'aviso' }, `${m.nombre} · hoy hay ${g2(b)} g en bodega.`),
       h('div', { class: 'fields' }, h('label', { class: 'field' }, 'Metal', f.metal), h('label', { class: 'field' }, 'En bodega (g)', f.g),
+        ...(admin ? [h('label', { class: 'field' }, 'Costo por g ($)', f.costo)] : []),
         h('label', { class: 'field full' }, 'Motivo del cambio', f.nota)),
-      h('p', { class: 'aviso' }, 'Se registra un ajuste con este motivo. Si cambias el metal, los gramos pasan a ese metal (se suman a lo que ya tenga) con el costo por gramo actual.'),
+      h('p', { class: 'aviso' }, 'Se registra un ajuste con este motivo. Si cambias el metal, los gramos pasan a ese metal (se suman a lo que ya tenga) con el costo por gramo actual.'
+        + (admin ? ' El costo por g nuevo se aplica a todas las entradas de este metal; las piezas ya aprobadas conservan su costo.' : '')),
       h('span', { class: 'msg', id: 'm-me', role: 'status' })),
     h('div', { class: 'pie' }, cancelar, guardar));
   const fin = () => { dlg.close(); dlg.remove(); };
@@ -3104,12 +3109,26 @@ function editarMetalStock(m, b) {
       const cg = verCostos() ? costoGramo(m.id) : null;
       if (g >= 0.005) movs.push({ metal_id: destino, gramos: r2(g), costo: cg != null ? Math.round(cg * g) : null });
     } else if (Math.abs(g - b) >= 0.005) movs.push({ metal_id: m.id, gramos: r2(g - b) });
-    if (!movs.length) { fin(); return; }
-    if (!nota) return msg('m-me', 'Escribe el motivo del cambio.', 'bad');
+    const nuevoCosto = admin && f.costo.value.trim() !== '' ? num(f.costo.value) : null;
+    if (nuevoCosto != null && !(nuevoCosto >= 0)) return msg('m-me', 'El costo por g debe ser 0 o más.', 'bad');
+    const cambiaCosto = nuevoCosto != null && Math.round(nuevoCosto) !== (costoActual != null ? Math.round(costoActual) : null);
+    if (!movs.length && !cambiaCosto) { fin(); return; }
+    if (movs.length && !nota) return msg('m-me', 'Escribe el motivo del cambio.', 'bad');
     guardar.disabled = true;
     try {
-      await crearOperacion({ tipo: 'ajuste', nota }, movs);
-      fin(); msg('m-mst', destino !== m.id ? `${g2(g)} g pasaron a ${nombreMetal(destino)}.` : `${m.nombre}: bodega ajustada a ${g2(g)} g.`, 'ok'); await cargarInventario();
+      if (movs.length) await crearOperacion({ tipo: 'ajuste', nota }, movs);
+      let aviso = '';
+      if (cambiaCosto) {
+        // El costo por g es el promedio de las entradas: se fija el mismo precio por gramo en todas las entradas de este metal.
+        if (movs.length) await cargarInventario();
+        const entradas = lineasMetal().filter((l) => l.metal_id === destino && l.gramos > 0);
+        if (entradas.length) {
+          const u = await sb.from('metal_costos').upsert(entradas.map((l) => ({ movimiento_id: l.id, costo: Math.round(nuevoCosto * l.gramos) })));
+          if (u.error) throw u.error;
+        } else aviso = ' El costo no se cambió: este metal no tiene entradas a las que asignarlo (registra una compra o un ajuste que entre a bodega).';
+      }
+      const hecho = destino !== m.id ? `${g2(g)} g pasaron a ${nombreMetal(destino)}.` : movs.length ? `${m.nombre}: bodega ajustada a ${g2(g)} g.` : `${m.nombre} actualizado.`;
+      fin(); msg('m-mst', hecho + (cambiaCosto && !aviso ? ` Costo por g: ${fPeso(nuevoCosto)}.` : '') + aviso, aviso ? 'bad' : 'ok'); await cargarInventario();
     } catch (e) {
       guardar.disabled = false;
       msg('m-me', e.code === '42501' ? 'No tienes permiso para este ajuste.' : 'No se pudo guardar (' + (e.message || e.code) + ').', 'bad');
